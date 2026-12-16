@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMBIENTWS</title>
+<meta name="claude:search" content="Browser version of AMBIENTWS, a generative ambient workstation. It plays granular, physical-modelling (marimba, bell, pluck) and pulse/click engines driven by a 16-step sequencer, shown on a 240x240 LCD replica with buttons and sliders. Supports Web MIDI: external clock in, note and clock out, and 8-encoder controller input. Dark instrument-panel look; similar to a Pico-based ambient synth, Eno-style generative music box.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* layout idea: instrument panel. LCD + pad on the left, tabbed settings on the right. */
+:root{
+  --bg:#0d1012; --panel:#14191c; --raised:#1b2226; --edge:#29323a; --ink:#dde6ea; --dim:#7f8f97;
+  --accent:#f0b24a; --ok:#58d39b; --warn:#ff6d6d; --cyan:#59c8e8;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --sans:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  color-scheme:dark;
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.45}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1080px;margin:0 auto;padding:14px 16px 40px;display:flex;flex-direction:column;gap:14px}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--edge);padding-bottom:10px}
+header h1{margin:0;font-family:var(--mono);font-weight:600;font-size:22px;letter-spacing:.08em}
+header .ver{font-family:var(--mono);color:var(--dim);font-size:13px}
+header .sp{flex:1}
+.chip{font-family:var(--mono);font-size:12px;padding:3px 9px;border:1px solid var(--edge);border-radius:99px;color:var(--dim);background:var(--panel)}
+.chip.ok{color:var(--ok);border-color:#2c5b49}
+.chip.warn{color:var(--warn);border-color:#6b3434}
+.grid{display:grid;grid-template-columns:minmax(0,500px) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="wrap">
+  <header>
+    <h1>AMBIENTWS</h1><span class="ver">v0.4.0 browser</span><span class="sp"></span>
+    <span class="chip" id="chipAudio">audio: stopped</span>
+    <span class="chip" id="chipMidi">midi: off</span>
+  </header>
+
+  <div class="grid">
+    <section id="left">
+      <style>
+      #left{display:flex;flex-direction:column;gap:12px}
+      .lcdbox{position:relative;background:#000;border:1px solid var(--edge);border-radius:10px;padding:8px;box-shadow:0 0 0 4px var(--panel)}
+      #lcd{display:block;width:100%;height:auto;aspect-ratio:1/1;background:#000;border-radius:4px}
+      #startBtn{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);padding:12px 22px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#1a1200;font-weight:600;font-size:16px;cursor:pointer}
+      #startBtn[hidden]{display:none}
+      .pad{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center}
+      .dpad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px);gap:5px}
+      .btn{touch-action:none;user-select:none;-webkit-user-select:none;border:1px solid var(--edge);background:var(--raised);border-radius:10px;font-family:var(--mono);font-size:13px;color:var(--ink);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;padding:2px;min-height:52px}
+      .btn small{color:var(--dim);font-size:10px}
+      .btn.on{background:var(--accent);color:#1a1200;border-color:var(--accent)}
+      .btn.on small{color:#4a3500}
+      .abxy{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+      .abxy .btn{min-height:56px}
+      .abxy .btn b{font-size:15px}
+      #bPage{grid-column:1/-1;flex-direction:row;gap:8px;min-height:44px}
+      .keys{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px}
+      .keys .btn{min-height:40px;font-size:11px;border-radius:6px}
+      .cap{font-size:12px;color:var(--dim);font-family:var(--mono)}
+      </style>
+      <div class="lcdbox">
+        <canvas id="lcd" width="480" height="480" aria-label="AMBIENTWS LCD replica"></canvas>
+        <button id="startBtn" type="button">▶ START 音を出す</button>
+      </div>
+      <div class="pad">
+        <div class="dpad" aria-label="D-pad">
+          <span></span><button class="btn" data-k="up" type="button">▲</button><span></span>
+          <button class="btn" data-k="left" type="button">◀</button><button class="btn" data-k="joy" type="button" title="ページ切替"><small>PAGE</small></button><button class="btn" data-k="right" type="button">▶</button>
+          <span></span><button class="btn" data-k="down" type="button">▼</button><span></span>
+        </div>
+        <div class="abxy" id="abxy">
+          <button class="btn" data-k="a" type="button"><b>A</b><small id="lbA"></small></button>
+          <button class="btn" data-k="b" type="button"><b>B</b><small id="lbB"></small></button>
+          <button class="btn" data-k="x" type="button"><b>X</b><small id="lbX"></small></button>
+          <button class="btn" data-k="y" type="button"><b>Y</b><small id="lbY"></small></button>
+        </div>
+      </div>
+      <div>
+        <div class="cap">ピアノ鍵 (PHYSICS を弾く / MIDIノート60〜71と同じ)</div>
+        <div class="keys" id="keys"></div>
+      </div>
+      <div class="cap">キー: 矢印=十字 / Z X C V = A B X Y / Space = PAGE。◀▶は押している間ずっと値が動きます。</div>
+    </section>
+
+    <section id="right">
+      <style>
+      #right{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:12px;min-width:0}
+      .tabs{display:flex;gap:4px;flex-wrap:wrap}
+      .tab{border:1px solid var(--edge);background:var(--raised);padding:6px 12px;border-radius:8px;cursor:pointer;font-family:var(--mono);font-size:12px;color:var(--dim)}
+      .tab[aria-selected="true"]{background:var(--accent);color:#1a1200;border-color:var(--accent)}
+      .pane[hidden]{display:none}
+      .pane{display:flex;flex-direction:column;gap:10px}
+      .sl{display:grid;grid-template-columns:78px minmax(0,1fr) 44px;gap:8px;align-items:center;font-family:var(--mono);font-size:12px}
+      .sl output{text-align:right;color:var(--accent)}
+      input[type=range]{width:100%;accent-color:var(--accent);height:28px}
+      .sub{display:flex;gap:6px;flex-wrap:wrap}
+      .sub .tab{padding:4px 9px}
+      .row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px;align-items:center;font-size:13px}
+      select,input[type=number]{background:var(--raised);border:1px solid var(--edge);border-radius:6px;padding:6px 8px;min-width:0;width:100%}
+      label.ck{display:flex;gap:8px;align-items:center;font-size:13px}
+      .mon{font-family:var(--mono);font-size:12px;background:#0a0d0f;border:1px solid var(--edge);border-radius:8px;padding:8px;min-height:92px;color:var(--cyan);white-space:pre;overflow:hidden}
+      .note{font-size:13px;color:var(--dim)}
+      table{border-collapse:collapse;width:100%;font-family:var(--mono);font-size:12px}
+      th,td{border-bottom:1px solid var(--edge);padding:4px 6px;text-align:left;vertical-align:top}
+      th{color:var(--dim);font-weight:500}
+      .tw{overflow-x:auto}
+      #msg{color:var(--warn);font-size:13px}
+      </style>
+      <div class="tabs" role="tablist" id="mainTabs">
+        <button class="tab" role="tab" aria-selected="true" data-p="pMix" type="button">ミキサー</button>
+        <button class="tab" role="tab" aria-selected="false" data-p="pMidi" type="button">MIDI</button>
+        <button class="tab" role="tab" aria-selected="false" data-p="pCtl" type="button">コントローラー割り当て</button>
+      </div>
+
+      <div class="pane" id="pMix">
+        <div class="sub" id="pgTabs"></div>
+        <div id="sliders" style="display:flex;flex-direction:column;gap:4px"></div>
+        <div class="sl"><span>Master</span><input type="range" id="master" min="0" max="200" value="100" aria-label="マスター音量"><output id="masterV">100</output></div>
+        <div class="note">LCDのページとスライダーは同じ値を操作します。Evolveを上げると値が自動でゆっくり動きます。</div>
+      </div>
+
+      <div class="pane" id="pMidi" hidden>
+        <div id="msg"></div>
+        <div class="row"><label for="inSel">入力 (コントローラー)</label><select id="inSel"><option value="">(すべての入力)</option></select></div>
+        <div class="row"><label for="outSel">出力 (シンセ等)</label><select id="outSel"><option value="">(なし)</option></select></div>
+        <label class="ck"><input type="checkbox" id="ckClock" checked> 外部MIDIクロックに追従する (入力のクロック/Start/Stop)</label>
+        <label class="ck"><input type="checkbox" id="ckPad"> PadLink (ch1) のノートも出力に送る</label>
+        <div class="row"><label for="offMs">出力のずれ補正 (ms)</label><input type="number" id="offMs" value="0" min="-200" max="200" step="1"></div>
+        <div class="note">ノート出力 A=ch2 / B=ch3 / C=ch4 / D=ch5 / PULSE=ch10。チャンネルと長さはミキサーの「MIDI」ページで変更。クロック出力は内部テンポで動いているときだけ送ります。</div>
+        <div class="cap" style="font-family:var(--mono);color:var(--dim);font-size:12px">受信モニター</div>
+        <div class="mon" id="mon">(まだ受信なし)</div>
+      </div>
+
+      <div class="pane" id="pCtl" hidden>
+        <div class="note">エンコーダーコントローラー (相対CC: 64=0 / 65=+1 / 63=-1)。どのチャンネルでも受け付けます。</div>
+        <div class="tw"><table>
+          <tr><th>操作</th><th>CC</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr>
+          <tr><td>回す</td><td>70–77</td><td>Tempo</td><td>Density</td><td>Wet</td><td>Glide</td><td>Grain</td><td>Physics</td><td>Pulse</td><td>Drift</td></tr>
+          <tr><td>押しながら回す</td><td>90–97</td><td>Key</td><td>Scale</td><td>Feedback</td><td>Spread</td><td>Tone</td><td>Decay</td><td>P.Dens</td><td>Bright</td></tr>
+          <tr><td>押して離す</td><td>80–87</td><td>Run</td><td>Breath</td><td>Mute</td><td>Freeze</td><td>Wave</td><td>Model</td><td>PULSE</td><td>Pattern</td></tr>
+        </table></div>
+        <div class="note">PadLink / RGBPad: ノート60–71=PHYSICSを弾く、80=Run/Stop、81=Freeze、82=PULSE作り直し。CC7=音量、20=Density、21=Key(±12)、22=Tempo、23=Scale、30=Gacha、31=Init、32=Mute。</div>
+        <div class="note">操作すると、LCDに値が1.2秒ほど大きく表示されます。</div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script id="wk" type="text/plain">// AMBIENTWS v0.4.0 -> AudioWorklet port (CHRONOS + PHYSICS + PULSE + Conductor + MIDI I/O)
+const SR  = sampleRate;
+const SR0 = 44100;
+const K   = SR / SR0;
+
+const BUFFER_SIZE = 4096, GRAIN_COUNT = 12, VOICE_COUNT = 8, KS_SIZE = 1024, KS_MASK = 1023, MODE_MAX = 6;
+const PT = 4, PQ_SIZE = 48;
+const ROOT_MIDI_NOTE = 60, BASE_INCR = 65536;
+const FAST_BPM = 120, BREATH_AMT = 30, BREATH_IN = 0.04, MASTER_GAIN = 0.6, PULSE_GAIN = 12000.0;
+const PI = Math.PI;
+
+// ---------- time ----------
+let frame = 0;
+const millis = () => Math.floor(frame * 1000 / SR);
+const micros = () => Math.floor(frame * 1e6 / SR);
+const constrain = (v, a, b) => v < a ? a : (v > b ? b : v);
+const trunc = Math.trunc;
+function rnd(a, b) { return (b === undefined) ? Math.floor(Math.random() * a) : a + Math.floor(Math.random() * (b - a)); }
+let lfsr = 0xABCDE;
+function xorshift() { lfsr = (lfsr ^ (lfsr << 13)) >>> 0; lfsr = (lfsr ^ (lfsr >>> 17)) >>> 0; lfsr = (lfsr ^ (lfsr << 5)) >>> 0; return lfsr; }
+const noise = () => xorshift() & 0xFF;
+const fnoise = () => (xorshift() | 0) / 2147483648.0;
+const popcount = (x) => { x >>>= 0; let c = 0; while (x) { c += x & 1; x >>>= 1; } return c; };
+
+// ---------- params ----------
+const P = {
+  ccTempo: 58, ccDensity: 64, ccSpread: 64, ccWet: 110, ccFeedback: 130, ccEvolve: 0, ccLvGrain: 100, ccLvPhys: 90, ccLvPulse: 80,
+  ccGlide: 0, ccWindow: 0,
+  ccDecay: 70, ccBright: 80, ccPos: 40, ccBody: 100,
+  ccPDensity: 70, ccDrift: 20, ccPPitch: 50, ccPDecay: 64, ccPoly: 40, ccPSwitch: 24, ccPSend: 40,
+  ccChA: 2, ccChB: 3, ccChC: 4, ccChD: 5, ccChP: 10, ccMLen: 64
+};
+let ccFreeze = false, autoPan = false, curWave = 0, curTone = 2, curModel = 0, curBody = 0, pluckReq = false;
+let pulseOn = true, pulseReq = false, pulseFree = false, pulseLink = true;
+let curSet = 0, chordIdx = 0, keyShift = 0;
+let midiOutOn = true, clkOutOn = true, midiPanicReq = false, clkResyncReq = false;
+let padVol = 1.0, padMuted = false, padMuteGain = 1.0;
+let mounted = false;
+let ledAt = -100000;
+
+const P_A = 0, P_B = 1, P_C = 2, P_D = 3, P_PULSE = 4, PART_N = 5;
+const partKeys = ['ccChA', 'ccChB', 'ccChC', 'ccChD', 'ccChP'];
+const pulseNoteMap = [37, 76, 42, 36];
+
+// ---------- tables ----------
+const panGainL = new Uint8Array(256), panGainR = new Uint8Array(256);
+const sinTab = new Int8Array(256);
+const winTable = [0, 1, 2, 3].map(() => new Uint8Array(256));
+const physWin = new Uint8Array(256);
+const pSin = new Float32Array(1025);
+const toneAlpha = [20, 40, 64, 110, 256];
+const toneName = ['Dark', 'Soft', 'Mid', 'Bright', 'Open'];
+const TONE_COUNT = 5, WAVE_COUNT = 6, MODEL_COUNT = 5, BODY_COUNT = 5, SET_COUNT = 4, KEY_COUNT = 7;
+const waveTable = []; for (let i = 0; i < WAVE_COUNT; i++) waveTable.push(new Uint8Array(BUFFER_SIZE));
+const waveName = ['Sine', 'Triangle', 'Soft Saw', 'Bell', 'Noise', 'Breath'];
+const winPeak = [128, 217, 26, 13];
+const winName = ['Sym', 'Rise', 'Fall', 'Fast'];
+const modelName = ['Pluck', 'Muted', 'Marimba', 'Bell', 'Breath'];
+const bodyName = ['Guitar', 'Wood', 'Box', 'Tin', 'Off'];
+const bodyFreq = [[98, 205, 410], [170, 340, 720], [250, 600, 1300], [800, 1700, 3200], [0, 0, 0]];
+const bodyQ = [0.06, 0.08, 0.10];
+const bodyF = [0, 0, 0];
+
+function buildTables() {
+  for (let i = 0; i < 256; i++) {
+    const a = i * (PI / 2) / 255.0;
+    panGainL[i] = Math.floor(Math.cos(a) * 255);
+    panGainR[i] = Math.floor(Math.sin(a) * 255);
+    sinTab[i] = trunc(Math.sin(2 * PI * i / 256.0) * 127);
+    const x = i / 255.0, s = Math.sin(PI * x);
+    physWin[i] = Math.floor(s * s * 255);
+  }
+  for (let i = 0; i <= 1024; i++) pSin[i] = Math.sin(2.0 * PI * i / 1024.0);
+}
+function buildWindows() {
+  for (let i = 0; i < 256; i++) {
+    const x = i / 255.0, s = Math.sin(PI * x);
+    winTable[0][i] = Math.floor(s * s * 255);
+    const r = (x < 0.85) ? Math.sin(0.5 * PI * x / 0.85) : Math.cos(0.5 * PI * (x - 0.85) / 0.15);
+    winTable[1][i] = Math.floor(r * r * 255);
+    const f = (x < 0.1) ? Math.sin(0.5 * PI * x / 0.1) : Math.cos(0.5 * PI * (x - 0.1) / 0.9);
+    winTable[2][i] = Math.floor(f * f * 255);
+    let q = (x < 0.05) ? Math.sin(0.5 * PI * x / 0.05) : Math.cos(0.5 * PI * (x - 0.05) / 0.95);
+    q = q * q;
+    winTable[3][i] = Math.floor(q * q * 255);
+  }
+}
+function setBody(b) { for (let k = 0; k < 3; k++) bodyF[k] = 2.0 * Math.sin(PI * bodyFreq[b][k] / SR); }
+function waveFn(w, i) {
+  const p = 2.0 * PI * 24.0 * i / BUFFER_SIZE;
+  switch (w) {
+    case 0: return Math.sin(p) + 0.35 * Math.sin(2 * p);
+    case 1: { let s = 0; for (let k = 1; k <= 9; k += 2) s += ((k % 4 === 1) ? 1 : -1) * Math.sin(k * p) / (k * k); return s; }
+    case 2: { let s = 0; for (let k = 1; k <= 8; k++) s += Math.sin(k * p) / k; return s; }
+    default: return Math.sin(p) + 0.5 * Math.sin(2.75 * p) + 0.3 * Math.sin(3.75 * p) + 0.15 * Math.sin(5.5 * p);
+  }
+}
+const tmpWave = new Int16Array(BUFFER_SIZE);
+function buildWaves() {
+  for (let w = 0; w < WAVE_COUNT; w++) {
+    if (w === 4 || w === 5) {
+      let peak = 1;
+      if (w === 5) {
+        for (let i = 0; i < BUFFER_SIZE; i++) { tmpWave[i] = trunc(waveFn(0, i) * 1000.0); if (Math.abs(tmpWave[i]) > peak) peak = Math.abs(tmpWave[i]); }
+      }
+      let lp = 0;
+      for (let i = 0; i < BUFFER_SIZE; i++) {
+        const n = noise() - 128;
+        lp += (n - lp) >> 1;
+        const nz = constrain(trunc(lp * 3 / 2), -127, 127);
+        const v = (w === 4) ? nz : (trunc(80 * tmpWave[i] / peak) + trunc(nz * BREATH_AMT / 100));
+        waveTable[w][i] = 128 + constrain(v, -127, 127);
+      }
+      continue;
+    }
+    let peak = 1;
+    for (let i = 0; i < BUFFER_SIZE; i++) { tmpWave[i] = trunc(waveFn(w, i) * 1000.0); if (Math.abs(tmpWave[i]) > peak) peak = Math.abs(tmpWave[i]); }
+    for (let i = 0; i < BUFFER_SIZE; i++) waveTable[w][i] = 128 + trunc(90 * tmpWave[i] / peak);
+  }
+}
+
+// ---------- scales ----------
+const progHira = [{ root: 50, n: 5, iv: [0, 2, 3, 7, 8] }, { root: 50, n: 3, iv: [0, 3, 7] }, { root: 50, n: 3, iv: [2, 7, 8] }, { root: 50, n: 3, iv: [0, 2, 7] }];
+const progMiya = [{ root: 50, n: 5, iv: [0, 1, 5, 7, 8] }, { root: 50, n: 3, iv: [0, 5, 7] }, { root: 50, n: 3, iv: [1, 5, 8] }, { root: 50, n: 3, iv: [0, 1, 7] }];
+const progRyu = [{ root: 50, n: 5, iv: [0, 4, 5, 7, 11] }, { root: 50, n: 3, iv: [0, 4, 7] }, { root: 50, n: 3, iv: [0, 5, 7] }, { root: 50, n: 3, iv: [4, 5, 11] }];
+const progMaj = [{ root: 60, n: 4, iv: [0, 4, 7, 11] }, { root: 57, n: 4, iv: [0, 3, 7, 10] }, { root: 53, n: 4, iv: [0, 4, 7, 11] }, { root: 55, n: 4, iv: [0, 4, 7, 10] }];
+const sets = [{ name: 'Hirajoshi', prog: progHira, len: 4 }, { name: 'Miyako', prog: progMiya, len: 4 }, { name: 'Ryukyu', prog: progRyu, len: 4 }, { name: 'Maj7', prog: progMaj, len: 4 }];
+const melScales = [
+  { root: 62, n: 5, iv: [0, 2, 3, 7, 8] }, { root: 62, n: 5, iv: [0, 1, 5, 7, 8] },
+  { root: 62, n: 5, iv: [0, 4, 5, 7, 11] }, { root: 60, n: 5, iv: [0, 2, 4, 7, 9] }];
+const KEY_LIST = [-5, -2, 0, 0, 2, 5, 7];
+
+function fitNote(n) { while (n < 36) n += 12; while (n > 90) n -= 12; return n; }
+function scaleNote(deg, octOffset) {
+  const m = melScales[curSet];
+  const oct = trunc(deg / m.n), i = deg % m.n;
+  return fitNote(m.root + keyShift + octOffset * 12 + oct * 12 + m.iv[i]);
+}
+function pickNote() {
+  const c = sets[curSet].prog[chordIdx % sets[curSet].len];
+  return fitNote(c.root + keyShift + c.iv[rnd(c.n)] + 12 * rnd(-1, 2));
+}
+
+// =====================================================
+// MIDI OUT (events are collected and posted per block)
+// =====================================================
+let outEv = [];
+function emit(d, pl, tSec) {
+  if (!mounted) return;
+  outEv.push({ t: (tSec === undefined ? frame / SR : tSec), d, pl: pl ? 1 : 0 });
+}
+function sendEvt(note, vel) {            // PadLink ch1 (on+off pair)
+  const n = constrain(note, 0, 127);
+  emit([0x90, n, constrain(vel, 1, 127)], true);
+  emit([0x80, n, 0], true);
+}
+const NOFF_N = 32;
+const noffs = []; for (let i = 0; i < NOFF_N; i++) noffs.push({ t: 0, ch: 0, note: 0, used: false });
+
+function noteOut(part, note, vel, lenMs, scale = true) {
+  if (!midiOutOn) return;
+  let ch = P[partKeys[part]];
+  if (ch === 0) return;
+  ch = (ch - 1) & 15;
+  const n = constrain(note, 0, 127), v = constrain(vel, 1, 127);
+  if (scale) lenMs = Math.floor(lenMs * Math.pow(2.0, (P.ccMLen - 64) / 32.0));
+  lenMs = constrain(lenMs, 15, 8000);
+  let slot = -1;
+  for (let i = 0; i < NOFF_N; i++) {
+    if (noffs[i].used && noffs[i].ch === ch && noffs[i].note === n) { emit([0x80 | noffs[i].ch, n, 0]); slot = i; break; }
+  }
+  if (slot < 0) for (let i = 0; i < NOFF_N; i++) if (!noffs[i].used) { slot = i; break; }
+  if (slot < 0) {
+    slot = 0;
+    for (let i = 1; i < NOFF_N; i++) if (noffs[i].t - noffs[slot].t < 0) slot = i;
+    emit([0x80 | noffs[slot].ch, noffs[slot].note, 0]);
+  }
+  emit([0x90 | ch, n, v]);
+  noffs[slot].t = millis() + lenMs; noffs[slot].ch = ch; noffs[slot].note = n; noffs[slot].used = true;
+}
+function noteOffTick(now) {
+  for (let i = 0; i < NOFF_N; i++) {
+    if (noffs[i].used && now - noffs[i].t >= 0) { emit([0x80 | noffs[i].ch, noffs[i].note, 0]); noffs[i].used = false; }
+  }
+}
+function midiPanic() {
+  for (let i = 0; i < NOFF_N; i++) if (noffs[i].used) { emit([0x80 | noffs[i].ch, noffs[i].note, 0]); noffs[i].used = false; }
+  for (let p = 0; p < PART_N; p++) { const c = P[partKeys[p]]; if (c) emit([0xB0 | ((c - 1) & 15), 123, 0]); }
+}
+
+// =====================================================
+// ENGINE 1 : CHRONOS
+// =====================================================
+const grains = [];
+for (let i = 0; i < GRAIN_COUNT; i++) grains.push({ active: false, pos: 0, incrFine: 0, dIncr: 0, age: 0, length: 0, midiNote: 0, gainL: 0, gainR: 0, x: 0, wave: 0, win: 0, panBase: 0, panPh: 0, panInc: 0 });
+
+function grainWindow(age, length, w) {
+  if (length === 0) return 0;
+  return winTable[w][Math.min(255, Math.floor(age * 255 / length))];
+}
+function noteToIncr(note) { return Math.floor(BASE_INCR * Math.pow(2.0, (note - ROOT_MIDI_NOTE) / 12.0) / K); }
+
+function triggerGrain(note, lenMin, lenMax, part) {
+  sendEvt(constrain(note, 4, 127), 90);
+  noteOut(part, note, (part === P_B) ? 80 : 70, Math.floor(((lenMin + lenMax) / 2) * 1000 / SR0));
+  for (let i = 0; i < GRAIN_COUNT; i++) {
+    if (grains[i].active) continue;
+    const start = rnd(BUFFER_SIZE);
+    let incr = noteToIncr(note);
+    incr += trunc(incr * rnd(-6, 7) / 1000);
+    let len = rnd(Math.floor(lenMin * K), Math.floor(lenMax * K));
+    if (P.ccWindow === 3) len = rnd(Math.floor(SR * 15 / FAST_BPM), Math.floor(SR * 30 / FAST_BPM));
+    let st = P.ccGlide * 12.0 / 127.0;
+    if (rnd(2)) st = -st;
+    const i0 = (incr << 8) | 0;
+    const i1 = (Math.floor(incr * Math.pow(2.0, st / 12.0)) << 8) | 0;
+    const half = P.ccSpread;
+    const pan = constrain(128 + rnd(-half, half + 1), 1, 255);
+    const g = grains[i];
+    g.pos = (start << 16) >>> 0;
+    g.incrFine = i0;
+    g.dIncr = trunc((i1 - i0) / len);
+    g.age = 0; g.length = len; g.midiNote = note;
+    g.wave = curWave; g.win = P.ccWindow;
+    g.panBase = pan; g.panPh = rnd(65536); g.panInc = rnd(40, 120);
+    g.gainL = panGainL[pan]; g.gainR = panGainR[pan];
+    g.x = 12 + trunc(pan * 216 / 255);
+    g.active = true;
+    break;
+  }
+}
+
+let gLpL = 0, gLpR = 0, gTick = 0, grOutL = 0, grOutR = 0;
+function renderGrains() {
+  gTick++;
+  const panUpdate = autoPan && ((gTick & 127) === 0);
+  const depth = 30 + trunc(P.ccSpread * 3 / 4);
+  let mixL = 0, mixR = 0;
+  for (let i = 0; i < GRAIN_COUNT; i++) {
+    const g = grains[i];
+    if (!g.active) continue;
+    const idx = (g.pos >>> 16) & (BUFFER_SIZE - 1);
+    const s = waveTable[g.wave][idx] - 128;
+    const env = grainWindow(g.age, g.length, g.win);
+    const v = (s * env) >> 8;
+    mixL += (v * g.gainL) >> 8;
+    mixR += (v * g.gainR) >> 8;
+    if (panUpdate) {
+      g.panPh = (g.panPh + g.panInc) & 0xFFFF;
+      const p = constrain(g.panBase + ((sinTab[g.panPh >> 8] * depth) >> 7), 1, 255);
+      g.gainL = panGainL[p]; g.gainR = panGainR[p];
+      g.x = 12 + trunc(p * 216 / 255);
+    }
+    if (!ccFreeze) g.incrFine = (g.incrFine + g.dIncr) | 0;
+    g.pos = (g.pos + (g.incrFine >> 8)) >>> 0;
+    const peak = (g.length * winPeak[g.win]) >> 8;
+    if (ccFreeze) { if (g.age < peak) g.age++; else if (g.age > peak) g.age--; }
+    else g.age++;
+    if (g.age >= g.length) g.active = false;
+  }
+  const a = toneAlpha[curTone];
+  gLpL += (((mixL << 5) - gLpL) * a) >> 8;
+  gLpR += (((mixR << 5) - gLpR) * a) >> 8;
+  grOutL = gLpL; grOutR = gLpR;
+}
+
+// =====================================================
+// ENGINE 2 : PHYSICS
+// =====================================================
+const voices = [];
+for (let i = 0; i < VOICE_COUNT; i++) voices.push({
+  active: false, model: 0, midiNote: 0, age: 0, length: 0, w: 0, N: 0, fr: 0, a: 0, g: 0, lp: 0, nPrev: 0, nModes: 0,
+  c1: new Float32Array(MODE_MAX), c2: new Float32Array(MODE_MAX), y1: new Float32Array(MODE_MAX), y2: new Float32Array(MODE_MAX),
+  gL: 0, gR: 0, x: 0, lvl: 0
+});
+const ksBuf = []; for (let i = 0; i < VOICE_COUNT; i++) ksBuf.push(new Float32Array(KS_SIZE));
+const marimbaDef = { n: 4, ratio: [1.0, 3.99, 9.95, 16.8, 0, 0], t60: [1.4, 0.40, 0.15, 0.07, 0, 0], amp: [1.0, 0.60, 0.35, 0.20, 0, 0] };
+const bellDef = { n: 6, ratio: [0.5, 1.0, 1.19, 1.56, 2.0, 2.51], t60: [7.0, 5.0, 3.5, 3.0, 2.2, 1.4], amp: [0.5, 1.0, 0.7, 0.55, 0.6, 0.35] };
+const ksTmp = new Float32Array(KS_SIZE);
+
+function triggerVoice(note, vel, part = P_A, lenMs = 400) {
+  sendEvt(constrain(note, 4, 127), constrain(Math.floor(vel * 127), 1, 127));
+  noteOut(part, note, Math.floor(vel * 127), lenMs);
+  let idx = -1;
+  for (let i = 0; i < VOICE_COUNT; i++) if (!voices[i].active) { idx = i; break; }
+  if (idx < 0) { let m = 1e9; for (let i = 0; i < VOICE_COUNT; i++) if (voices[i].lvl < m) { m = voices[i].lvl; idx = i; } }
+  const v = voices[idx];
+  v.active = false;
+  const model = curModel;
+  let f = 440.0 * Math.pow(2.0, (note - 69) / 12.0);
+  f *= 1.0 + rnd(-3, 4) * 0.0005;
+  const s = Math.pow(2.0, (P.ccDecay - 64) / 24.0);
+  const bright = P.ccBright / 127.0;
+  const posf = 0.08 + 0.42 * P.ccPos / 127.0;
+  v.model = model; v.midiNote = note; v.age = 0; v.length = 0; v.w = 0; v.lp = 0; v.nPrev = 0; v.lvl = vel;
+
+  if (model === 2 || model === 3) {
+    const d = (model === 2) ? marimbaDef : bellDef;
+    const tilt = 0.45 + 0.55 * bright;
+    v.nModes = d.n;
+    for (let k = 0; k < MODE_MAX; k++) {
+      if (k >= d.n || f * d.ratio[k] > SR * 0.45) { v.c1[k] = v.c2[k] = v.y1[k] = v.y2[k] = 0; continue; }
+      const wk = 2.0 * PI * f * d.ratio[k] / SR;
+      const r = Math.exp(-6.9078 / (SR * d.t60[k] * s));
+      const A = vel * 0.35 * d.amp[k] * Math.pow(tilt, k) * (0.35 + 0.65 * Math.abs(Math.sin(PI * (k + 1) * posf))) * (0.8 + 0.2 * rnd(100) / 100.0);
+      v.c1[k] = 2.0 * r * Math.cos(wk); v.c2[k] = r * r; v.y1[k] = 0; v.y2[k] = -A * Math.sin(wk) / r;
+    }
+  } else {
+    let t60 = (model === 0) ? 2.0 : (model === 1) ? 0.35 : 1.2;
+    t60 *= s;
+    let a = 0.2 + 0.8 * bright;
+    if (model === 1) a = Math.max(0.12, a * 0.35);
+    let Ld = SR / f - (1.0 - a) / a;
+    Ld = constrain(Ld, 4.0, KS_SIZE - 4.0);
+    v.N = Math.floor(Ld); v.fr = Ld - v.N; v.a = a;
+    v.g = constrain(Math.pow(10.0, -3.0 / (f * t60)), 0.0, 0.9995);
+    ksBuf[idx].fill(0);
+    if (model !== 4) {
+      const L = v.N + 1;
+      const comp = Math.sqrt((2.0 - a) / a);
+      let lpn = 0;
+      for (let i = 0; i < L; i++) { lpn += a * (fnoise() - lpn); ksTmp[i] = lpn * comp; }
+      const kc = Math.max(1, Math.floor(L * posf));
+      for (let i = 0; i < L; i++) {
+        const e = ksTmp[i] - (i >= kc ? ksTmp[i - kc] : 0.0);
+        ksBuf[idx][(KS_SIZE - v.N - 1 + i) & KS_MASK] = e * vel * 0.6;
+      }
+    } else v.length = Math.floor(rnd(30000, 90000) * K);
+  }
+  const half = P.ccSpread;
+  const pan = constrain(128 + rnd(-half, half + 1), 1, 255);
+  v.gL = panGainL[pan] / 255.0; v.gR = panGainR[pan] / 255.0; v.x = 12 + trunc(pan * 216 / 255);
+  v.active = true;
+}
+function breathEnv(age, length) { if (age >= length || length === 0) return 0.0; return physWin[Math.min(255, Math.floor(age * 255 / length))] * (1.0 / 255.0); }
+function renderVoice(idx) {
+  const v = voices[idx];
+  let y;
+  if (v.model === 2 || v.model === 3) {
+    y = 0;
+    for (let k = 0; k < v.nModes; k++) { const n = v.c1[k] * v.y1[k] - v.c2[k] * v.y2[k]; v.y2[k] = v.y1[k]; v.y1[k] = n; y += n; }
+  } else {
+    const b = ksBuf[idx];
+    const i0 = (v.w - v.N) & KS_MASK, i1 = (i0 - 1) & KS_MASK;
+    const r = b[i0] + (b[i1] - b[i0]) * v.fr;
+    v.lp += v.a * (r - v.lp);
+    let inp = v.lp * v.g;
+    if (v.model === 4) { const nz = fnoise(); const hp = nz - v.nPrev; v.nPrev = nz; inp += hp * breathEnv(v.age, v.length) * BREATH_IN; }
+    b[v.w] = inp; v.w = (v.w + 1) & KS_MASK; y = r;
+  }
+  const ay = Math.abs(y);
+  v.lvl = (ay > v.lvl) ? ay : v.lvl * 0.9997;
+  v.age++;
+  if (v.age > 2000 && v.lvl < 0.0008 && (v.model !== 4 || v.age > v.length)) v.active = false;
+  return y;
+}
+const sLow = [0, 0, 0], sBand = [0, 0, 0];
+let dcXl = 0, dcYl = 0, dcXr = 0, dcYr = 0, phOutL = 0, phOutR = 0;
+function renderVoices() {
+  let mL = 0, mR = 0;
+  for (let i = 0; i < VOICE_COUNT; i++) {
+    const v = voices[i];
+    if (!v.active) continue;
+    const y = renderVoice(i);
+    mL += y * v.gL; mR += y * v.gR;
+  }
+  const mono = (mL + mR) * 0.5;
+  let bodyOut = 0;
+  for (let k = 0; k < 3; k++) {
+    sLow[k] += bodyF[k] * sBand[k];
+    const high = mono - sLow[k] - bodyQ[k] * sBand[k];
+    sBand[k] += bodyF[k] * high;
+    bodyOut += sBand[k] * bodyQ[k];
+  }
+  const bm = (curBody === BODY_COUNT - 1) ? 0.0 : (P.ccBody / 255.0) * 3.0;
+  mL += bodyOut * bm; mR += bodyOut * bm;
+  let dl = mL - dcXl + 0.998 * dcYl; dcXl = mL; dcYl = dl;
+  let dr = mR - dcXr + 0.998 * dcYr; dcXr = mR; dcYr = dr;
+  dl *= MASTER_GAIN; dl = dl / (1.0 + Math.abs(dl));
+  dr *= MASTER_GAIN; dr = dr / (1.0 + Math.abs(dr));
+  phOutL = trunc(dl * 30000.0); phOutR = trunc(dr * 30000.0);
+}
+
+// =====================================================
+// ENGINE 3 : PULSE
+// =====================================================
+const pv = []; for (let i = 0; i < PT; i++) pv.push({ active: false, amp: 0, dec: 0, ph: 0, inc: 0, bend: 0, bendDec: 0, prev: 0, gL: 0, gR: 0 });
+const pvLast = [-100000, -100000, -100000, -100000];
+let pulseLastNote = 62;
+const ptk = [0, 1, 2, 3].map(() => ({ len: 16, rot: 0, mask: 0 }));
+let pulseCnt = 0;
+
+function pulsePingFreq() {
+  if (pulseFree) { const f = 250.0 * Math.pow(2.0, P.ccPPitch * 5.0 / 127.0); return f * (1.0 + rnd(-3, 4) * 0.002); }
+  let n = (rnd(100) < 60) ? pulseLastNote : scaleNote(rnd(10), 0);
+  n += 12 * (1 + trunc(P.ccPPitch * 3 / 127));
+  while (n > 108) n -= 12;
+  return 440.0 * Math.pow(2.0, (n - 69) / 12.0);
+}
+function pulseFire(t, vel) {
+  const v = pv[t];
+  sendEvt(t, constrain(Math.floor(vel * 127), 30, 127));
+  noteOut(P_PULSE, pulseNoteMap[t], constrain(Math.floor(vel * 127), 30, 127), 40, false);
+  const s = Math.pow(2.0, (P.ccPDecay - 64) / 32.0);
+  const half = P.ccSpread;
+  let pan = constrain(128 + rnd(-half, half + 1), 1, 255);
+  if (t === 3) pan = 128;
+  v.active = false;
+  v.gL = panGainL[pan] / 255.0; v.gR = panGainR[pan] / 255.0; v.prev = 0;
+  switch (t) {
+    case 0: v.amp = vel; v.dec = 0.45 + 0.4 * P.ccPDecay / 127.0 + rnd(-3, 4) * 0.01; break;
+    case 1: v.ph = 0; v.inc = pulsePingFreq() / SR; v.amp = vel * 0.55; v.dec = Math.exp(-1.0 / (0.020 * s * SR)); break;
+    case 2: v.amp = vel * 0.5; v.dec = Math.exp(-1.0 / (0.007 * s * SR)); break;
+    default: {
+      const n = scaleNote(rnd(2) ? 0 : 4, -2);
+      const f = 440.0 * Math.pow(2.0, (n - 69) / 12.0);
+      v.ph = 0; v.inc = f / SR; v.bend = 1.2; v.bendDec = Math.exp(-1.0 / (0.03 * SR));
+      v.amp = vel * 0.9; v.dec = Math.exp(-1.0 / (0.12 * s * SR));
+    }
+  }
+  pvLast[t] = millis();
+  v.active = true;
+}
+let puOutL = 0, puOutR = 0;
+function renderPulse() {
+  let mL = 0, mR = 0;
+  for (let i = 0; i < PT; i++) {
+    const v = pv[i];
+    if (!v.active) continue;
+    let y;
+    switch (i) {
+      case 0: { const x = v.amp; y = (x - v.prev) * 0.9; v.prev = x; v.amp *= v.dec; if (v.amp < 0.002) v.active = false; break; }
+      case 1: case 3: {
+        const pos = v.ph * 1024.0, k = Math.floor(pos), fr = pos - k;
+        const sn = pSin[k] + (pSin[k + 1] - pSin[k]) * fr;
+        y = sn * v.amp;
+        let inc = v.inc;
+        if (i === 3) { inc *= (1.0 + v.bend); v.bend *= v.bendDec; }
+        v.ph += inc; if (v.ph >= 1.0) v.ph -= 1.0;
+        v.amp *= v.dec; if (v.amp < 0.0015) v.active = false;
+        break;
+      }
+      default: { const n = fnoise(); y = (n - v.prev) * 0.5 * v.amp; v.prev = n; v.amp *= v.dec; if (v.amp < 0.002) v.active = false; }
+    }
+    mL += y * v.gL; mR += y * v.gR;
+  }
+  puOutL = trunc(constrain(mL * PULSE_GAIN, -26000.0, 26000.0));
+  puOutR = trunc(constrain(mR * PULSE_GAIN, -26000.0, 26000.0));
+}
+
+// =====================================================
+// Delay + mix
+// =====================================================
+const DELAY_L = Math.round(13671 * K), DELAY_R = Math.round(18959 * K);
+const delayL = new Int16Array(DELAY_L), delayR = new Int16Array(DELAY_R);
+let dwL = 0, dwR = 0, dampL = 0, dampR = 0, outL = 0, outR = 0;
+function renderStereo() {
+  renderGrains(); renderVoices(); renderPulse();
+  const gL = grOutL, gR = grOutR, pL = phOutL, pR = phOutR, uL = puOutL, uR = puOutR;
+  const baseL = ((gL * P.ccLvGrain) >> 7) + ((pL * P.ccLvPhys) >> 7);
+  const baseR = ((gR * P.ccLvGrain) >> 7) + ((pR * P.ccLvPhys) >> 7);
+  const puL = (uL * P.ccLvPulse) >> 7, puR = (uR * P.ccLvPulse) >> 7;
+  const dryL = baseL + puL, dryR = baseR + puR;
+  const sndL = baseL + ((puL * P.ccPSend) >> 7), sndR = baseR + ((puR * P.ccPSend) >> 7);
+  const dl = delayL[dwL], dr = delayR[dwR];
+  dampL += (dl - dampL) >> 1; dampR += (dr - dampR) >> 1;
+  delayL[dwL] = constrain(sndL + ((dampR * P.ccFeedback) >> 8), -32768, 32767);
+  delayR[dwR] = constrain(sndR + ((dampL * P.ccFeedback) >> 8), -32768, 32767);
+  if (++dwL >= DELAY_L) dwL = 0;
+  if (++dwR >= DELAY_R) dwR = 0;
+  padMuteGain += ((padMuted ? 0.0 : 1.0) - padMuteGain) * 0.002;
+  const g = padVol * padMuteGain;
+  outL = constrain(trunc((dryL + ((dl * P.ccWet) >> 8)) * g), -32768, 32767);
+  outR = constrain(trunc((dryR + ((dr * P.ccWet) >> 8)) * g), -32768, 32767);
+}
+
+// =====================================================
+// CONDUCTOR
+// =====================================================
+const rhythmPatterns = [
+  [1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0], [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,0,0,1,0,0,1,0,1,0,0,1,0,0,1,0], [1,1,0,1,0,1,0,1,1,0,1,0,1,0,1,0],
+  [0,0,1,0,0,1,0,1,1,0,1,1,0,1,0,1], [1,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0]];
+const rhythmBPatterns = [[1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0], [1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0], [1,0,0,1,0,0,1,0,1,0,0,1,0,0,1,0]];
+
+let running = true, autoBreath = true, autoKey = true, silent = false, currentStep = 0;
+const mainPattern = new Uint8Array(16);
+let currentBPattern = 0, barCount = 0, barTarget = 1, lastStepMs = 0;
+let nextSilenceMs = 0, silenceEndMs = 0, nextKeyMs = 0, nextScaleMs = 0, nextArpMs = 0;
+let degA = 0, aDown = true, degB = 0, degD = 3, dUp = true, dPhrase = 0;
+
+let extClock = false, extPaused = false, lastClockUs = 0, clkAvgUs = 0, clkWinStart = 0, clkWinCnt = 0, clockCnt = 0;
+
+function bpm() {
+  if (extClock && clkAvgUs) return constrain(Math.floor((2500000 + Math.floor(clkAvgUs / 2)) / clkAvgUs), 20, 300);
+  return 30 + Math.floor(P.ccTempo * 110 / 127);
+}
+const stepMsNow = () => Math.floor(15000 / bpm());
+
+const pq = []; for (let i = 0; i < PQ_SIZE; i++) pq.push({ t: 0, trk: 0, vel: 0, used: false });
+let pulseBar = 0, pGenDens = 0, pGenPoly = 0;
+const polyIdx = () => (P.ccPoly * 5) >> 7;
+const PLENS = [[16,16,16,16],[16,16,12,16],[16,12,16,10],[16,12,15,9],[13,11,15,7]];
+const PMUL = [0.50, 0.30, 0.45, 0.20];
+function pulseGen(newRot) {
+  const pi = polyIdx(), d = P.ccPDensity / 127.0;
+  for (let t = 0; t < PT; t++) {
+    const p = ptk[t];
+    p.len = PLENS[pi][t];
+    let k = 0;
+    if (P.ccPDensity > 0) { k = Math.floor(p.len * PMUL[t] * (0.2 + 1.3 * d) + 0.5); k = constrain(k, 1, p.len); }
+    if (newRot) p.rot = rnd(p.len);
+    let m = 0;
+    for (let i = 0; i < p.len; i++) if (k > 0 && ((i * k) % p.len) < k) m |= (1 << ((i + p.rot) % p.len));
+    p.mask = m >>> 0;
+  }
+  pGenDens = P.ccPDensity; pGenPoly = pi;
+}
+function pulseInit() { for (const e of pq) e.used = false; pulseGen(true); }
+function pulseSched(trk, delayMs, vel) {
+  if (delayMs === 0) { pulseFire(trk, vel); return; }
+  for (let i = 0; i < PQ_SIZE; i++) if (!pq[i].used) { pq[i].t = millis() + delayMs; pq[i].trk = trk; pq[i].vel = constrain(Math.floor(vel * 255.0), 1, 255); pq[i].used = true; return; }
+}
+function pulseStep(s) {
+  pulseCnt = (pulseCnt + 1) >>> 0;
+  if (s === 0) {
+    if (P.ccPSwitch === 0) pulseBar = 0;
+    else if (++pulseBar >= 1 + Math.floor((127 - P.ccPSwitch) / 16)) { pulseBar = 0; pulseGen(true); }
+  }
+  if (!pulseOn || silent) return;
+  const stepMs = Math.floor(15000 / bpm());
+  const dr = P.ccDrift;
+  for (let t = 0; t < PT; t++) {
+    const p = ptk[t];
+    const pos = pulseCnt % p.len;
+    const hit = (p.mask >>> pos) & 1;
+    let vel;
+    if (hit) {
+      if (rnd(100) < Math.floor(dr * 35 / 127)) continue;
+      vel = (pos === 0) ? 1.0 : 0.65 + rnd(0, 35) * 0.01;
+    } else {
+      if (rnd(1000) >= Math.floor(dr * dr * 60 / (127 * 127))) continue;
+      vel = 0.2 + rnd(0, 10) * 0.01;
+    }
+    const dly = (dr > 0) ? rnd(0, Math.floor(stepMs * dr / 254) + 1) : 0;
+    let rep = 1;
+    if (hit && rnd(100) < Math.floor(dr * 30 / 127)) rep = rnd(2, 5);
+    const sub = Math.floor(stepMs / rep);
+    for (let r = 0; r < rep; r++) { pulseSched(t, dly + sub * r, vel); vel *= 0.78; }
+  }
+}
+function pulseTick(now) {
+  if (pulseReq) { pulseReq = false; pulseGen(true); }
+  if (Math.abs(P.ccPDensity - pGenDens) >= 6 || polyIdx() !== pGenPoly) pulseGen(false);
+  for (let i = 0; i < PQ_SIZE; i++) if (pq[i].used && now - pq[i].t >= 0) { pq[i].used = false; if (pulseOn) pulseFire(pq[i].trk, pq[i].vel / 255.0); }
+}
+function pulseNoteIn(note) {
+  pulseLastNote = note;
+  if (!pulseLink || !pulseOn) return;
+  const t = note % PT, p = ptk[t];
+  const idx = (note * 7) % p.len;
+  const pop = popcount(p.mask);
+  const on = (p.mask >>> idx) & 1;
+  if (on) { if (pop > 1) p.mask = (p.mask & ~(1 << idx)) >>> 0; }
+  else { if (pop < Math.floor(p.len * 3 / 4)) p.mask = (p.mask | (1 << idx)) >>> 0; }
+}
+
+const arp = { active: false, up: true, deg: 0, oct: 0, remUp: 0, remDown: 0, next: 0, upMs: 0, downMs: 0 };
+function arpStart() {
+  const stepMs = Math.floor(15000 / bpm());
+  arp.active = true; arp.up = true; arp.deg = 0; arp.oct = 0;
+  arp.remUp = rnd(2) ? 4 : 8; arp.remDown = rnd(10, 24);
+  arp.upMs = Math.floor(stepMs * rnd(35, 65) / 100); arp.downMs = Math.floor(stepMs * rnd(35, 65) / 100);
+  arp.next = millis();
+}
+function arpUpdate(now) {
+  if (!arp.active || now - arp.next < 0) return;
+  const m = melScales[curSet];
+  const note = fitNote(m.root + 12 + keyShift + arp.oct * 12 + m.iv[arp.deg]);
+  pulseNoteIn(note);
+  let al = Math.floor((arp.up ? arp.upMs : arp.downMs) * 9 / 10);
+  if (al < 30) al = 30;
+  triggerVoice(note, 0.5, P_A, al);
+  if (arp.up) {
+    arp.deg += rnd(1, 3);
+    if (arp.deg >= m.n) { arp.deg -= m.n; arp.oct++; }
+    if (--arp.remUp <= 0) { arp.up = false; arp.deg = m.n - 1; arp.next = now + arp.downMs; return; }
+    arp.next = now + arp.upMs;
+  } else {
+    arp.deg -= rnd(1, 3);
+    if (arp.deg < 0) { arp.deg = m.n - 1; if (--arp.oct < 0) { arp.active = false; return; } }
+    if (--arp.remDown <= 0) { arp.active = false; return; }
+    arp.next = now + arp.downMs;
+  }
+}
+
+function stepOnce() {
+  currentStep = (currentStep + 1) & 15;
+  const s = currentStep;
+  if (s === 0 && ++barCount >= barTarget) {
+    mainPattern.set(rhythmPatterns[rnd(6)]);
+    currentBPattern = rnd(3); barCount = 0; barTarget = rnd(1, 5);
+  }
+  pulseStep(s);
+  if (silent) return;
+  const dens = trunc(P.ccDensity * 100 / 127);
+  if (!arp.active && mainPattern[s] && rnd(100) < dens) {
+    if (aDown) { if (--degA <= 0) { degA = 0; aDown = false; } }
+    else { if (++degA >= 7) { degA = 7; aDown = true; } }
+    const vel = 0.45 + 0.004 * dens + rnd(-5, 6) * 0.01;
+    const nA = scaleNote(degA, 0);
+    pulseNoteIn(nA);
+    triggerVoice(nA, vel, P_A, stepMsNow() * 3);
+  }
+  if (rhythmBPatterns[currentBPattern][s] && rnd(100) < Math.floor(dens * 7 / 10)) {
+    degB = constrain(degB + (rnd(2) ? 1 : -1), 0, 4);
+    triggerGrain(scaleNote(degB, -2), 60000, 132000, P_B);
+  }
+  const trigC = (s % 4 === 2) || (s % 2 === 0 && rnd(100) < 20);
+  if (trigC && rnd(100) < Math.floor(dens * 8 / 10)) {
+    const nC = pickNote(); pulseNoteIn(nC); triggerGrain(nC, 40000, 110000, P_C);
+  }
+  if (!arp.active && rnd(100) < Math.floor(dens * 35 / 100)) {
+    if (dPhrase <= 0) { dPhrase = rnd(3, 6); dUp = !!rnd(2); }
+    const r = rnd(100);
+    const st = (r < 70) ? 1 : (r < 90) ? 2 : 3;
+    degD += dUp ? st : -st;
+    if (degD < 0) { degD = 0; dUp = true; }
+    if (degD > 7) { degD = 7; dUp = false; }
+    dPhrase--;
+    triggerVoice(scaleNote(degD + 5, 0), 0.18 + rnd(0, 10) * 0.01, P_D, stepMsNow());
+  }
+}
+
+function alignStart() { currentStep = 15; pulseCnt = 0xFFFFFFFF; pulseBar = 0; clockCnt = 0; clkWinCnt = 0; barCount = 0; barTarget = 1; }
+
+let clkRunSent = false, clkOutSent = 6, clkOutBase = 0, clkOutStepUs = 20000, wasMounted = false;
+function clockOutCtl() {
+  const m = mounted;
+  if (m && !wasMounted) clkRunSent = false;
+  wasMounted = m;
+  if (clkResyncReq) { clkResyncReq = false; clkRunSent = false; }
+  if (!clkOutOn) { if (clkRunSent) { emit([0xFC]); clkRunSent = false; } return; }
+  if (extClock) { clkRunSent = false; return; }
+  if (!running) { if (clkRunSent) { emit([0xFC]); clkRunSent = false; } return; }
+  if (!clkRunSent) { emit([0xFA]); alignStart(); clkOutSent = 6; clkRunSent = true; }
+}
+function clockOutPump() {
+  if (!clkRunSent || !running || extClock || clkOutSent >= 6) return;
+  const nowUs = micros();
+  while (clkOutSent < 6 && nowUs - (clkOutBase + clkOutSent * clkOutStepUs) >= 0) {
+    emit([0xF8], false, (clkOutBase + clkOutSent * clkOutStepUs) / 1e6);
+    clkOutSent++;
+  }
+}
+function onExtStart() { alignStart(); extPaused = false; }
+let extTsUs = 0;
+function onExtClock() {
+  const nowUs = extTsUs;
+  if (clkWinCnt === 0) clkWinStart = nowUs;
+  else if (clkWinCnt >= 24) {
+    const d = Math.floor((nowUs - clkWinStart) / 24);
+    if (d > 5000 && d < 200000) clkAvgUs = clkAvgUs ? Math.floor((clkAvgUs * 3 + d) / 4) : d;
+    clkWinStart = nowUs; clkWinCnt = 0;
+  }
+  clkWinCnt++;
+  lastClockUs = micros();
+  if (!extClock) { extClock = true; clockCnt = 0; }
+  if (extPaused || !running) return;
+  if (clockCnt === 0) stepOnce();
+  clockCnt = (clockCnt + 1) % 6;
+}
+
+// ---------- PadLink / Encoder ----------
+let defTempo, defDensity, defPDensity, defSpread, defWet, defFeedback, defAutoKey, defAutoBreath;
+function padCaptureDefaults() {
+  defTempo = P.ccTempo; defDensity = P.ccDensity; defPDensity = P.ccPDensity; defSpread = P.ccSpread; defWet = P.ccWet; defFeedback = P.ccFeedback;
+  defAutoKey = autoKey; defAutoBreath = autoBreath;
+}
+const padFlashLed = () => { ledAt = millis(); };
+function padControl(cc, val) {
+  switch (cc) {
+    case 7: padVol = val / 127.0; break;
+    case 20: P.ccDensity = val; P.ccPDensity = constrain(Math.floor(val * defPDensity / 64), 0, 127); break;
+    case 21: keyShift = Math.floor((val * 24 + 63) / 127) - 12; autoKey = false; break;
+    case 22: P.ccTempo = constrain(Math.floor(defTempo * Math.pow(2.0, (val - 64) / 64.0) + 0.5), 0, 127); break;
+    case 23: curSet = constrain(val, 0, SET_COUNT - 1); chordIdx = 0; autoKey = false; break;
+    case 30:
+      curSet = rnd(SET_COUNT); chordIdx = 0; keyShift = KEY_LIST[rnd(KEY_COUNT)];
+      P.ccDensity = rnd(25, 110); P.ccSpread = rnd(20, 128); P.ccWet = rnd(40, 200); P.ccPDensity = rnd(30, 110); pulseReq = true; break;
+    case 31:
+      P.ccTempo = defTempo; P.ccDensity = defDensity; P.ccPDensity = defPDensity; P.ccSpread = defSpread; P.ccWet = defWet; P.ccFeedback = defFeedback;
+      keyShift = 0; curSet = 0; chordIdx = 0; autoKey = defAutoKey; autoBreath = defAutoBreath; padVol = 1.0; padMuted = false; pulseReq = true; break;
+    case 32: padMuted = !padMuted; break;
+    default: return;
+  }
+  padFlashLed();
+}
+function padNoteOn(note, vel) {
+  if (vel === 0) return;
+  if (note >= 60 && note <= 71) triggerVoice(fitNote(48 + (note - 60) + keyShift), 0.9, P_A, 600);
+  else if (note === 80) running = !running;
+  else if (note === 81) ccFreeze = !ccFreeze;
+  else if (note === 82) pulseReq = true;
+  else return;
+  padFlashLed();
+}
+let knobName = null, knobText = '', knobAt = -100000;
+function knobShow(name, text) { knobText = String(text); knobName = name; knobAt = millis(); }
+function knobAdd(name, key, d, mx) { P[key] = constrain(P[key] + d, 0, mx); knobShow(name, P[key]); }
+function knobControl(cc, val) {
+  const d = val - 64, s = (d > 0) - (d < 0);
+  switch (cc) {
+    case 70: knobAdd('Tempo', 'ccTempo', d, 127); break;
+    case 71: knobAdd('Density', 'ccDensity', d * 2, 127); break;
+    case 72: knobAdd('Wet', 'ccWet', d * 4, 255); break;
+    case 73: knobAdd('Glide', 'ccGlide', d * 2, 127); break;
+    case 74: knobAdd('Grain', 'ccLvGrain', d * 2, 127); break;
+    case 75: knobAdd('Physics', 'ccLvPhys', d * 2, 127); break;
+    case 76: knobAdd('Pulse', 'ccLvPulse', d * 2, 127); break;
+    case 77: knobAdd('Drift', 'ccDrift', d * 2, 127); break;
+    case 90: keyShift = constrain(keyShift + s, -12, 12); autoKey = false; knobShow('Key', keyShift); break;
+    case 91: curSet = constrain(curSet + s, 0, SET_COUNT - 1); chordIdx = 0; autoKey = false; knobShow('Scale', sets[curSet].name); break;
+    case 92: knobAdd('Feedback', 'ccFeedback', d * 4, 200); break;
+    case 93: knobAdd('Spread', 'ccSpread', d * 2, 127); break;
+    case 94: curTone = constrain(curTone + s, 0, TONE_COUNT - 1); knobShow('Tone', toneName[curTone]); break;
+    case 95: knobAdd('Decay', 'ccDecay', d * 2, 127); break;
+    case 96: knobAdd('P.Dens', 'ccPDensity', d * 2, 127); break;
+    case 97: knobAdd('Bright', 'ccBright', d * 2, 127); break;
+    case 80: running = !running; knobShow('Run', running ? 'on' : 'off'); break;
+    case 81: autoBreath = !autoBreath; knobShow('Breath', autoBreath ? 'on' : 'off'); break;
+    case 82: padMuted = !padMuted; knobShow('Mute', padMuted ? 'on' : 'off'); break;
+    case 83: ccFreeze = !ccFreeze; knobShow('Freeze', ccFreeze ? 'on' : 'off'); break;
+    case 84: curWave = (curWave + 1) % WAVE_COUNT; knobShow('Wave', waveName[curWave]); break;
+    case 85: curModel = (curModel + 1) % MODEL_COUNT; knobShow('Model', modelName[curModel]); break;
+    case 86: pulseOn = !pulseOn; knobShow('PULSE', pulseOn ? 'on' : 'off'); break;
+    case 87: pulseReq = true; knobShow('Pattern', 'new'); break;
+    default: return false;
+  }
+  padFlashLed();
+  return true;
+}
+
+function handleMidi(d, tsUs) {
+  const st = d[0];
+  if (st >= 0xF8) {
+    if (st === 0xF8) { extTsUs = tsUs; onExtClock(); }
+    else if (st === 0xFA) onExtStart();
+    else if (st === 0xFB) extPaused = false;
+    else if (st === 0xFC) extPaused = true;
+    return;
+  }
+  const type = st & 0xF0;
+  if (type === 0xB0) { if (!knobControl(d[1], d[2])) padControl(d[1], d[2]); }
+  else if (type === 0x90) padNoteOn(d[1], d[2]);
+}
+function extWatchdog() {
+  if (extClock && (micros() - lastClockUs) > 500000) { extClock = false; extPaused = false; clkAvgUs = 0; clkWinCnt = 0; lastStepMs = millis(); }
+}
+
+function conductorInit() {
+  const now = millis();
+  mainPattern.set(rhythmPatterns[0]);
+  lastStepMs = now;
+  nextSilenceMs = now + rnd(15000, 25000); nextKeyMs = now + rnd(20000, 40000);
+  nextScaleMs = now + rnd(80000, 120000); nextArpMs = now + rnd(10000, 20000);
+  pulseInit();
+}
+let lastChord = 0;
+function conductorTick() {
+  const now = millis();
+  if (now - lastChord > 12000) { chordIdx = (chordIdx + 1) % sets[curSet].len; lastChord = now; }
+  if (pluckReq) { pluckReq = false; triggerVoice(pickNote(), 0.9, P_A, 600); }
+  extWatchdog();
+  clockOutCtl(); clockOutPump(); noteOffTick(now);
+  if (midiPanicReq) { midiPanicReq = false; midiPanic(); }
+  if (!running) return;
+  if (autoKey) {
+    if (now - nextKeyMs >= 0) { keyShift = KEY_LIST[rnd(KEY_COUNT)]; nextKeyMs = now + rnd(20000, 40000); }
+    if (now - nextScaleMs >= 0) { curSet = (curSet + 1) % SET_COUNT; chordIdx = 0; nextScaleMs = now + rnd(80000, 120000); }
+  }
+  if (autoBreath && !silent && now - nextSilenceMs >= 0) { silent = true; silenceEndMs = now + rnd(5000, 8000); arp.active = false; }
+  if (silent && now - silenceEndMs >= 0) { silent = false; nextSilenceMs = now + rnd(30000, 50000); arpStart(); }
+  if (!silent && !arp.active && now - nextArpMs >= 0) { nextArpMs = now + rnd(10000, 20000); arpStart(); }
+  arpUpdate(now);
+  pulseTick(now);
+  if (extClock) return;
+  const stepMs = Math.floor(15000 / bpm());
+  if (now - lastStepMs >= stepMs) {
+    if (now - lastStepMs > stepMs * 4) lastStepMs = now; else lastStepMs += stepMs;
+    stepOnce();
+    clkOutBase = micros(); clkOutStepUs = Math.floor(stepMs * 1000 / 6); clkOutSent = 0;
+    clockOutPump();
+  }
+}
+
+// =====================================================
+// UI state (pages / buttons) -- runs here so behaviour matches the Pico
+// =====================================================
+const PAGE_COUNT = 5;
+let curPage = 0;
+const selParam = [0, 0, 0, 0, 0];
+const pages = [
+  { name: 'KOSMOS2', keys: ['ccTempo', 'ccDensity', 'ccSpread', 'ccWet', 'ccFeedback', 'ccEvolve', 'ccLvGrain', 'ccLvPhys', 'ccLvPulse'],
+    names: ['Tempo', 'Density', 'Spread', 'Wet', 'Feedbk', 'Evolve', 'Grain', 'Physics', 'Pulse'], mx: [127, 127, 127, 255, 200, 127, 127, 127, 127], st: [2, 2, 2, 4, 4, 4, 2, 2, 2],
+    btn: ['Run/Stop', 'Breath', 'Scale', 'Auto Key'] },
+  { name: 'CHRONOS', keys: ['ccGlide', 'ccWindow', 'ccWet', 'ccFeedback'], names: ['Glide', 'Window', 'Wet', 'Feedbk'], mx: [127, 3, 255, 200], st: [2, 1, 4, 4],
+    btn: ['Freeze', 'AutoPan', 'Wave', 'Tone'] },
+  { name: 'PHYSICS', keys: ['ccDecay', 'ccBright', 'ccPos', 'ccBody'], names: ['Decay', 'Bright', 'Pos', 'Body'], mx: [127, 127, 127, 255], st: [2, 2, 2, 4],
+    btn: ['Pluck', 'Model', 'Body', 'Chord'] },
+  { name: 'PULSE', keys: ['ccPDensity', 'ccDrift', 'ccPPitch', 'ccPDecay', 'ccPoly', 'ccPSwitch', 'ccPSend', 'ccLvPulse'],
+    names: ['Density', 'Drift', 'Pitch', 'Decay', 'Poly', 'Switch', 'Send', 'Level'], mx: [127, 127, 127, 127, 127, 127, 127, 127], st: [2, 2, 2, 2, 2, 2, 2, 2],
+    btn: ['On/Off', 'New Pattern', 'Scale/Free', 'Link'] },
+  { name: 'MIDI', keys: ['ccChA', 'ccChB', 'ccChC', 'ccChD', 'ccChP', 'ccMLen'], names: ['A ch', 'B ch', 'C ch', 'D ch', 'Pulse ch', 'Len'], mx: [16, 16, 16, 16, 16, 127], st: [1, 1, 1, 1, 1, 2],
+    btn: ['Note Out', 'Clock Out', 'Panic', 'Send Start'] }
+];
+
+const held = { up: false, down: false, left: false, right: false, a: false, b: false, x: false, y: false, joy: false };
+const latch = { a: false, b: false, x: false, y: false, joy: false };
+let lA = false, lB = false, lX = false, lY = false, lUp = false, lDn = false, lL = false, lR = false, lJ = false, lastRead = 0;
+function handleInput() {
+  const j = held.joy || latch.joy; latch.joy = false;
+  if (j && !lJ) curPage = (curPage + 1) % PAGE_COUNT;
+  lJ = j;
+  const now = millis();
+  if (now - lastRead < 40) return;
+  lastRead = now;
+  const a = held.a || latch.a, b = held.b || latch.b, x = held.x || latch.x, y = held.y || latch.y;
+  latch.a = latch.b = latch.x = latch.y = false;
+  const up = held.up, dn = held.down, L = held.left, R = held.right;
+  switch (curPage) {
+    case 0:
+      if (a && !lA) running = !running;
+      if (b && !lB) autoBreath = !autoBreath;
+      if (x && !lX) { curSet = (curSet + 1) % SET_COUNT; chordIdx = 0; }
+      if (y && !lY) autoKey = !autoKey;
+      break;
+    case 1:
+      if (a && !lA) ccFreeze = !ccFreeze;
+      if (b && !lB) autoPan = !autoPan;
+      if (x && !lX) curWave = (curWave + 1) % WAVE_COUNT;
+      if (y && !lY) curTone = (curTone + 1) % TONE_COUNT;
+      break;
+    case 2:
+      if (a && !lA) pluckReq = true;
+      if (b && !lB) curModel = (curModel + 1) % MODEL_COUNT;
+      if (x && !lX) { curBody = (curBody + 1) % BODY_COUNT; setBody(curBody); }
+      if (y && !lY) chordIdx = (chordIdx + 1) % sets[curSet].len;
+      break;
+    case 3:
+      if (a && !lA) pulseOn = !pulseOn;
+      if (b && !lB) pulseReq = true;
+      if (x && !lX) pulseFree = !pulseFree;
+      if (y && !lY) pulseLink = !pulseLink;
+      break;
+    case 4:
+      if (a && !lA) midiOutOn = !midiOutOn;
+      if (b && !lB) clkOutOn = !clkOutOn;
+      if (x && !lX) midiPanicReq = true;
+      if (y && !lY) clkResyncReq = true;
+      break;
+  }
+  lA = a; lB = b; lX = x; lY = y;
+  const pg = pages[curPage], n = pg.keys.length;
+  if (up && !lUp) selParam[curPage] = (selParam[curPage] + n - 1) % n;
+  if (dn && !lDn) selParam[curPage] = (selParam[curPage] + 1) % n;
+  const sp = selParam[curPage];
+  let d = 0;
+  if (R) d = 1;
+  if (L) d = -1;
+  const edgeOnly = (pg.keys[sp] === 'ccWindow');
+  const fire = edgeOnly ? ((R && !lR) || (L && !lL)) : (d !== 0);
+  if (d && fire) P[pg.keys[sp]] = constrain(P[pg.keys[sp]] + d * pg.st[sp], 0, pg.mx[sp]);
+  lUp = up; lDn = dn; lL = L; lR = R;
+}
+
+let evLast = 0, evNext = 0;
+const evTarget = [64, 64, 110, 0, 80, 40, 20];
+function evolveStep() {
+  if (P.ccEvolve === 0) return;
+  const now = millis();
+  if (now - evLast < 100) return;
+  evLast = now;
+  if (now > evNext) {
+    evTarget[0] = rnd(25, 110); evTarget[1] = rnd(20, 128); evTarget[2] = rnd(60, 200); evTarget[3] = rnd(0, 80);
+    evTarget[4] = rnd(30, 120); evTarget[5] = rnd(10, 110); evTarget[6] = rnd(0, 90);
+    evNext = now + Math.floor(16000 + (P.ccEvolve - 1) * (4000 - 16000) / 126);
+  }
+  const sp = 1 + Math.floor(P.ccEvolve / 40);
+  const keys = ['ccDensity', 'ccSpread', 'ccWet', 'ccGlide', 'ccBright', 'ccPos', 'ccDrift'];
+  for (let k = 0; k < 7; k++) {
+    const step = sp * (k === 2 ? 2 : 1);
+    let v = P[keys[k]];
+    if (v < evTarget[k]) v = Math.min(v + step, evTarget[k]);
+    else if (v > evTarget[k]) v = Math.max(v - step, evTarget[k]);
+    P[keys[k]] = v;
+  }
+}
+
+// ---------- snapshot for the LCD ----------
+function snapshot() {
+  const gs = [], vs = [];
+  for (const g of grains) if (g.active) gs.push([g.x, g.midiNote, grainWindow(g.age, g.length, g.win)]);
+  for (const v of voices) if (v.active) vs.push([v.x, v.midiNote, v.lvl]);
+  const now = millis();
+  return {
+    t: 'snap',
+    page: curPage, sel: selParam.slice(),
+    vals: pages.map(pg => pg.keys.map(k => P[k])),
+    running, silent, autoBreath, autoKey, ccFreeze, autoPan, extClock, extPaused, pulseOn, pulseFree, pulseLink, midiOutOn, clkOutOn,
+    set: curSet, key: keyShift, wave: curWave, tone: curTone, model: curModel, body: curBody, win: P.ccWindow,
+    step: currentStep, pattern: Array.from(mainPattern), bpm: bpm(), spread: P.ccSpread,
+    ptk: ptk.map(p => ({ len: p.len, mask: p.mask, cur: pulseCnt % p.len })),
+    pvAgo: pvLast.map(t => now - t),
+    grains: gs, voices: vs,
+    knob: knobName, knobText, knobAgo: now - knobAt, ledAgo: now - ledAt,
+    padVol, padMuted, mounted
+  };
+}
+
+// ---------- processor ----------
+buildTables(); buildWindows(); buildWaves(); setBody(curBody); padCaptureDefaults(); conductorInit();
+
+class AmbientWS extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.div = 0; this.snapAcc = 0;
+    this.port.onmessage = (e) => {
+      const m = e.data;
+      switch (m.t) {
+        case 'midi': handleMidi(m.d, m.us || 0); break;
+        case 'btn': { const k = m.k; if (m.down) { held[k] = true; if (k in latch) latch[k] = true; } else held[k] = false; break; }
+        case 'set': { const pg = pages[m.pg]; if (pg) P[pg.keys[m.i]] = constrain(m.v | 0, 0, pg.mx[m.i]); break; }
+        case 'page': curPage = constrain(m.v | 0, 0, PAGE_COUNT - 1); break;
+        case 'mounted': mounted = !!m.v; break;
+        case 'test': { const r = this.testHook ? this.testHook(m) : null; break; }
+      }
+    };
+    this.port.postMessage({ t: 'meta', pages: pages.map(p => ({ name: p.name, names: p.names, mx: p.mx, btn: p.btn })), sr: SR });
+  }
+  process(inputs, outputs) {
+    const out = outputs[0], L = out[0], R = out[1] || out[0];
+    const n = L.length;
+    for (let i = 0; i < n; i++) {
+      frame++;
+      if ((++this.div & 31) === 0) { conductorTick(); handleInput(); evolveStep(); }
+      renderStereo();
+      L[i] = outL / 32768; R[i] = outR / 32768;
+    }
+    if (outEv.length) { this.port.postMessage({ t: 'midiOut', ev: outEv }); outEv = []; }
+    this.snapAcc += n;
+    if (this.snapAcc >= SR * 0.033) { this.snapAcc = 0; this.port.postMessage(snapshot()); }
+    return true;
+  }
+}
+registerProcessor('ambientws', AmbientWS);
+</script>
+
+<script>
+(function(){
+'use strict';
+const $=id=>document.getElementById(id);
+let ctx=null,node=null,master=null,snap=null,meta=null,midi=null,outPort=null;
+const store={get(k){try{return localStorage.getItem('ambientws.'+k)}catch(e){return null}},set(k,v){try{localStorage.setItem('ambientws.'+k,v)}catch(e){}}};
+
+/* ---------------- LCD ---------------- */
+const cv=$('lcd'),g=cv.getContext('2d');
+function c565(v){return 'rgb('+Math.round(((v>>11)&31)*255/31)+','+Math.round(((v>>5)&63)*255/63)+','+Math.round((v&31)*255/31)+')';}
+const rgb=(r,gg,b)=>'rgb('+(r|0)+','+(gg|0)+','+(b|0)+')';
+const C={BLACK:'#000',WHITE:'#fff',YELLOW:c565(0xFFE0),CYAN:c565(0x07FF),GREEN:c565(0x07E0),RED:c565(0xF800),BLUE:c565(0x001F),MAGENTA:c565(0xF81F),ORANGE:c565(0xFD20),DGREY:c565(0x7BEF),DKGRAY:c565(0x4208)};
+const trunc=Math.trunc;
+const map=(x,a,b,c,d)=>trunc((x-a)*(d-c)/(b-a))+c;
+const constrain=(v,a,b)=>v<a?a:(v>b?b:v);
+function R(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h);}
+function RO(x,y,w,h,c){g.strokeStyle=c;g.lineWidth=1;g.strokeRect(x+.5,y+.5,w-1,h-1);}
+function LN(x0,y0,x1,y1,c){g.strokeStyle=c;g.lineWidth=1;g.beginPath();g.moveTo(x0+.5,y0+.5);g.lineTo(x1+.5,y1+.5);g.stroke();}
+function CI(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x+.5,y+.5,r+.35,0,6.2832);g.fill();}
+function T(x,y,s,c,size){size=size||1;g.fillStyle=c;g.textAlign='center';g.textBaseline='top';g.font=(9*size)+'px "IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace';
+  s=String(s);for(let i=0;i<s.length;i++)g.fillText(s[i],x+i*6*size+3*size,y-size*.5);}
+const isBlack=n=>{n%=12;return n===1||n===3||n===6||n===8||n===10;};
+function noteToY(note,spread){const range=map(spread,0,127,12,48);const center=60;note=constrain(note,center-range,center+range);return map(note,center-range,center+range,165,40);}
+function grainColor(env,note,fr){const br=50+trunc(env*205/255);if(fr)return rgb(br*180/255,br,br);const hue=(note%12)*21;return rgb(br*env/255,br*(255-hue)/255,br*200/255);}
+function voiceColor(env,note){const br=50+trunc(env*205/255);const hue=(note%12)*21;return rgb(br,br*(255-hue)/255*3/4,br*hue/255/2);}
+function drawBar(y,label,value,mx,col,sel){const BX=60,BW=150,BH=8;T(6,y,label,sel?C.YELLOW:C.WHITE);const w=map(value,0,mx,0,BW-2);RO(BX,y,BW,BH,C.WHITE);R(BX+1,y+1,w,BH-2,col);}
+function drawPrism(spread){
+  const Rr=42,H=44,CX=120,CY=104,CAM=220,SP=0.00035;
+  const t=performance.now()*SP,ay=t,ax=0.45+0.25*Math.sin(t*0.7);
+  const sy=Math.sin(ay),cy=Math.cos(ay),sx=Math.sin(ax),cx=Math.cos(ax);
+  const SIDES=4,px=[],py=[],pz=[];
+  for(let i=0;i<=SIDES;i++){
+    const a=i*2*Math.PI/SIDES+Math.PI/SIDES;
+    const x0=i<SIDES?Rr*Math.cos(a):0,z0=i<SIDES?Rr*Math.sin(a):0,y0=i<SIDES?H:-H;
+    const x1=x0*cy+z0*sy,z1=-x0*sy+z0*cy,y1=y0*cx-z1*sx,z2=y0*sx+z1*cx;
+    const s=CAM/(CAM+z2);px[i]=CX+x1*s;py[i]=CY+y1*s;pz[i]=z2;
+  }
+  for(let k=0;k<SIDES*2;k++){
+    let a,b;if(k<SIDES){a=k;b=(k+1)%SIDES;}else{a=k-SIDES;b=SIDES;}
+    const z=(pz[a]+pz[b])*.5,br=constrain(130-trunc(z*1.2),50,200);
+    LN(trunc(px[a]),trunc(py[a]),trunc(px[b]),trunc(py[b]),rgb(br*.3,br*.8,br));
+  }
+}
+function drawPulseGrid(s){
+  const col=[rgb(120,200,255),rgb(255,220,120),rgb(180,255,160),rgb(255,130,160)],lab='CPNL';
+  const active=s.running&&s.pulseOn&&!s.silent,off=rgb(55,55,55);
+  for(let t=0;t<4;t++){
+    const p=s.ptk[t],y=48+t*28;
+    T(4,y+2,lab[t],s.pvAgo[t]<90?C.WHITE:C.DGREY);
+    for(let i=0;i<p.len;i++){
+      const x=16+i*13,on=(p.mask>>>i)&1,cur=active&&i===p.cur;
+      if(on)R(x,y,10,10,cur?C.WHITE:col[t]);else R(x,y+4,10,2,cur?C.WHITE:off);
+    }
+  }
+}
+let shownBpm=0;
+const barCol=[C.CYAN,C.GREEN,C.MAGENTA,C.ORANGE,rgb(120,160,255),rgb(255,120,160),rgb(120,255,160),rgb(255,220,120)];
+function drawUI(s){
+  g.setTransform(2,0,0,2,0,0);
+  R(0,0,240,240,'#000');
+  const pg=meta.pages[s.page];
+  if(s.page===3)drawPulseGrid(s);
+  else{
+    for(let n=36;n<=84;n++){const y=noteToY(n,s.spread);if(isBlack(n))R(0,y,240,1,rgb(40,40,40));if(n%12===0)R(0,y,240,1,rgb(80,80,80));}
+    drawPrism(s.spread);
+  }
+  T(6,6,'AMBIENT WS',C.WHITE);
+  T(90,6,'['+pg.name+']',C.YELLOW);
+  if(!s.extClock||Math.abs(s.bpm-shownBpm)>=2||shownBpm===0)shownBpm=s.bpm;
+  const setN=['Hirajoshi','Miyako','Ryukyu','Maj7'][s.set];
+  T(6,20,setN+' '+(s.key>=0?'+':'')+s.key+' '+shownBpm+(s.extClock?'EXT':'bpm'),C.DGREY);
+  const waveN=['Sine','Triangle','Soft Saw','Bell','Noise','Breath'],winN=['Sym','Rise','Fall','Fast'],toneN=['Dark','Soft','Mid','Bright','Open'],modelN=['Pluck','Muted','Marimba','Bell','Breath'],bodyN=['Guitar','Wood','Box','Tin','Off'];
+  let line='';
+  if(s.page===1)line=waveN[s.wave]+' / '+winN[s.win]+' / '+toneN[s.tone];
+  else if(s.page===2)line=modelN[s.model]+' / '+bodyN[s.body];
+  else if(s.page===3)line=(s.pulseOn?'':'OFF ')+(s.pulseFree?'Free':'Scale')+' '+s.ptk.map(p=>p.len).join('/')+' Link:'+(s.pulseLink?'on':'off');
+  else if(s.page===4)line='Note:'+(s.midiOutOn?'on':'off')+' Clk:'+(s.clkOutOn?'on':'off')+((s.clkOutOn&&s.extClock)?'(ext)':'');
+  if(line)T(6,30,line,C.DGREY);
+  CI(150,18,5,s.running?C.GREEN:C.RED);
+  CI(165,18,5,s.silent?C.BLUE:(s.autoBreath?C.CYAN:C.DGREY));
+  CI(180,18,5,s.autoKey?C.ORANGE:C.DGREY);
+  CI(195,18,5,s.ccFreeze?C.RED:C.DGREY);
+  CI(210,18,5,s.autoPan?C.GREEN:C.DGREY);
+  CI(225,18,5,s.extClock?(s.extPaused?C.YELLOW:C.MAGENTA):C.DGREY);
+  CI(205,9,3,s.midiOutOn?C.GREEN:C.DGREY);
+  CI(220,9,3,!s.clkOutOn?C.DGREY:(s.extClock?C.ORANGE:(s.running?C.CYAN:C.YELLOW)));
+  for(let i=0;i<16;i++){let c=s.pattern[i]?rgb(50,110,60):rgb(35,35,35);if(i===s.step&&s.running)c=C.WHITE;R(4+i*14,167,10,3,c);}
+  const n=pg.names.length,sel=s.sel[s.page],rows=Math.min(n,4),top=constrain(sel-(rows-1),0,n-rows);
+  for(let row=0;row<rows;row++){
+    const i=top+row,y=177+row*14,v=s.vals[s.page][i];
+    drawBar(y,pg.names[i],v,pg.mx[i],barCol[i%8],sel===i);
+    if(s.page===1&&i===1)T(214,y,winN[s.win],C.WHITE);
+    if(s.page===4&&i<5)T(214,y,v===0?'off':String(v),C.WHITE);
+  }
+  if(s.page!==3){
+    for(const q of s.grains){const env=q[2],r=2+trunc(env*4/255);CI(q[0],noteToY(q[1],s.spread),r,grainColor(env,q[1],s.ccFreeze));}
+    for(const q of s.voices){const env=constrain(trunc(Math.sqrt(q[2])*300),0,255),r=2+trunc(env*4/255);CI(q[0],noteToY(q[1],s.spread),r,voiceColor(env,q[1]));}
+  }
+  if(s.knob&&s.knobAgo<1200){
+    R(30,70,180,70,'#000');RO(30,70,180,70,C.CYAN);
+    T(42,80,s.knob,C.YELLOW,2);T(42,106,s.knobText,C.WHITE,3);
+  }
+}
+function drawSplash(){
+  g.setTransform(2,0,0,2,0,0);R(0,0,240,240,'#000');
+  T(57,92,'AMBIENT',C.WHITE,3);T(54,124,'WORKSTATION',C.WHITE,2);T(100,150,'v0.4.0',C.DKGRAY,1);
+}
+function frame(){
+  if(snap&&meta)drawUI(snap);else drawSplash();
+  requestAnimationFrame(frame);
+}
+
+/* ---------------- audio ---------------- */
+function post(m){if(node)node.port.postMessage(m);}
+async function start(){
+  $('startBtn').disabled=true;
+  try{
+    ctx=new AudioContext({sampleRate:44100,latencyHint:'interactive'});
+    const src=$('wk').textContent;
+    let url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+    try{await ctx.audioWorklet.addModule(url);}
+    catch(e1){url='data:text/javascript;charset=utf-8,'+encodeURIComponent(src);await ctx.audioWorklet.addModule(url);}
+    node=new AudioWorkletNode(ctx,'ambientws',{outputChannelCount:[2]});
+    master=ctx.createGain();master.gain.value=+$('master').value/100;
+    node.connect(master);master.connect(ctx.destination);
+    node.port.onmessage=onWorkletMsg;
+    await ctx.resume();
+    $('startBtn').hidden=true;
+    updateChips();
+    if(midi)syncMountState();
+    if(!midi)initMIDI();
+  }catch(err){
+    $('startBtn').disabled=false;
+    $('chipAudio').textContent='audio: error';$('chipAudio').className='chip warn';
+    $('msg').textContent='オーディオを開始できませんでした: '+(err&&err.message?err.message:err);
+  }
+}
+function onWorkletMsg(e){
+  const m=e.data;
+  if(m.t==='snap'){snap=m;followLcdPage();updateSliders();updateLabels();}
+  else if(m.t==='meta'){meta=m;buildPages();}
+  else if(m.t==='midiOut'){sendOut(m.ev);}
+}
+function updateChips(){
+  const a=$('chipAudio');
+  if(ctx&&ctx.state==='running'){a.textContent='audio: '+ctx.sampleRate+' Hz';a.className='chip ok';}
+  else{a.textContent='audio: stopped';a.className='chip';}
+}
+document.addEventListener('visibilitychange',()=>{if(ctx&&ctx.state==='suspended'&&!document.hidden)ctx.resume().then(updateChips);});
+
+/* ---------------- buttons / keys ---------------- */
+function press(k,down){post({t:'btn',k,down});}
+document.querySelectorAll('.btn[data-k]').forEach(el=>{
+  const k=el.dataset.k;
+  el.addEventListener('pointerdown',e=>{e.preventDefault();try{el.setPointerCapture(e.pointerId);}catch(_){}press(k,true);el.classList.add('on');});
+  ['pointerup','pointercancel'].forEach(ev=>el.addEventListener(ev,()=>{press(k,false);el.classList.remove('on');}));
+});
+const KEYMAP={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',z:'a',x:'b',c:'x',v:'y',' ':'joy'};
+const kDown={};
+function btnEl(k){return document.querySelector('.btn[data-k="'+k+'"]');}
+addEventListener('keydown',e=>{
+  const t=e.target;if(t&&(t.tagName==='SELECT'||(t.tagName==='INPUT'&&t.type!=='range')||t.tagName==='BUTTON'&&e.key===' '))return;
+  const k=KEYMAP[e.key.length===1?e.key.toLowerCase():e.key];if(!k)return;
+  if(t&&t.tagName==='INPUT'&&t.type==='range'&&(k==='left'||k==='right'||k==='up'||k==='down'))return;
+  e.preventDefault();if(kDown[k])return;kDown[k]=true;press(k,true);btnEl(k).classList.add('on');
+});
+addEventListener('keyup',e=>{const k=KEYMAP[e.key.length===1?e.key.toLowerCase():e.key];if(!k||!kDown[k])return;kDown[k]=false;press(k,false);btnEl(k).classList.remove('on');});
+addEventListener('blur',()=>{for(const k in kDown)if(kDown[k]){kDown[k]=false;press(k,false);btnEl(k).classList.remove('on');}});
+
+const keysEl=$('keys');
+['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].forEach((n,i)=>{
+  const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=n;b.style.flexDirection='row';
+  b.addEventListener('pointerdown',e=>{e.preventDefault();post({t:'midi',d:[0x90,60+i,100],us:0});b.classList.add('on');});
+  ['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>b.classList.remove('on')));
+  keysEl.appendChild(b);
+});
+
+/* ---------------- tabs / sliders ---------------- */
+document.querySelectorAll('#mainTabs .tab').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('#mainTabs .tab').forEach(x=>x.setAttribute('aria-selected',x===t?'true':'false'));
+  ['pMix','pMidi','pCtl'].forEach(id=>$(id).hidden=(id!==t.dataset.p));
+}));
+let shownPg=0,sliderEls=[],dragging=null;
+function buildPages(){
+  const tabs=$('pgTabs');tabs.innerHTML='';
+  meta.pages.forEach((p,i)=>{
+    const b=document.createElement('button');b.type='button';b.className='tab';b.textContent=p.name;b.setAttribute('aria-selected',i===shownPg?'true':'false');
+    b.addEventListener('click',()=>{post({t:'page',v:i});showPg(i);});
+    tabs.appendChild(b);
+  });
+  buildSliders();
+}
+function showPg(i){shownPg=i;buildSliders();[...$('pgTabs').children].forEach((x,j)=>x.setAttribute('aria-selected',j===i?'true':'false'));}
+let lastLcdPage=-1;
+function followLcdPage(){if(snap&&meta&&snap.page!==lastLcdPage){lastLcdPage=snap.page;if(shownPg!==snap.page)showPg(snap.page);}}
+function buildSliders(){
+  const box=$('sliders');box.innerHTML='';sliderEls=[];
+  const p=meta.pages[shownPg];
+  p.names.forEach((nm,i)=>{
+    const row=document.createElement('div');row.className='sl';
+    const lab=document.createElement('label');lab.textContent=nm;lab.htmlFor='sl'+i;
+    const inp=document.createElement('input');inp.type='range';inp.id='sl'+i;inp.min=0;inp.max=p.mx[i];inp.step=1;inp.value=0;
+    const out=document.createElement('output');out.textContent='0';
+    inp.addEventListener('pointerdown',()=>{dragging=inp;});
+    addEventListener('pointerup',()=>{if(dragging===inp)dragging=null;});
+    inp.addEventListener('input',()=>{out.textContent=inp.value;post({t:'set',pg:shownPg,i,v:+inp.value});});
+    row.append(lab,inp,out);box.appendChild(row);sliderEls.push([inp,out]);
+  });
+}
+function updateSliders(){
+  if(!snap||!meta)return;
+  const vals=snap.vals[shownPg];
+  sliderEls.forEach(([inp,out],i)=>{if(dragging===inp||document.activeElement===inp)return;if(+inp.value!==vals[i]){inp.value=vals[i];}out.textContent=vals[i];});
+}
+function updateLabels(){
+  if(!snap||!meta)return;
+  const b=meta.pages[snap.page].btn;
+  ['A','B','X','Y'].forEach((k,i)=>{const el=$('lb'+k);if(el.textContent!==b[i])el.textContent=b[i];});
+}
+$('master').addEventListener('input',e=>{const v=+e.target.value;$('masterV').textContent=v;if(master)master.gain.value=v/100;});
+
+/* ---------------- MIDI ---------------- */
+const monLines=[];
+function mon(s){monLines.push(s);while(monLines.length>6)monLines.shift();$('mon').textContent=monLines.join('\n');}
+let clockSeen=0,lastClockT=0;
+function fmt(d){
+  const st=d[0],ty=st&0xF0,ch=(st&15)+1;
+  if(ty===0xB0)return 'ch'+ch+' CC'+d[1]+' = '+d[2]+((d[1]>=70&&d[1]<=77||d[1]>=90&&d[1]<=97)?'  ('+(d[2]-64>=0?'+':'')+(d[2]-64)+')':'');
+  if(ty===0x90)return 'ch'+ch+' note '+d[1]+(d[2]?' on '+d[2]:' off');
+  if(ty===0x80)return 'ch'+ch+' note '+d[1]+' off';
+  return '0x'+st.toString(16)+' '+(d[1]||0)+' '+(d[2]||0);
+}
+function onMidiIn(e){
+  const d=e.data;if(!d||!d.length)return;
+  const st=d[0];
+  if(st===0xFE||st===0xF0||st>=0xF1&&st<=0xF7)return;
+  if(st>=0xF8){
+    if(!$('ckClock').checked)return;
+    if(st===0xF8){clockSeen++;lastClockT=performance.now();post({t:'midi',d:[0xF8],us:e.timeStamp*1000});return;}
+    if(st===0xFA||st===0xFB||st===0xFC){post({t:'midi',d:[st],us:e.timeStamp*1000});mon({0xFA:'Start',0xFB:'Continue',0xFC:'Stop'}[st]);}
+    return;
+  }
+  post({t:'midi',d:[st,d[1]||0,d[2]||0],us:e.timeStamp*1000});
+  if((st&0xF0)===0xB0||(st&0xF0)===0x90||(st&0xF0)===0x80)mon(fmt(d));
+}
+async function initMIDI(){
+  if(!navigator.requestMIDIAccess){$('msg').textContent='このブラウザはWeb MIDIに対応していません。ChromeかEdgeで開いてください。';$('chipMidi').textContent='midi: n/a';return;}
+  try{
+    midi=await navigator.requestMIDIAccess({sysex:false});
+    midi.onstatechange=refreshPorts;
+    refreshPorts();
+    $('msg').textContent='';
+  }catch(err){
+    $('msg').textContent='MIDIが許可されませんでした。この画面で使えない場合は、このページを単独のタブで開いて許可してください。';
+    $('chipMidi').textContent='midi: blocked';$('chipMidi').className='chip warn';
+  }
+}
+function fillSel(sel,ports,keep,none){
+  const cur=keep||sel.value;sel.innerHTML='';
+  const o0=document.createElement('option');o0.value='';o0.textContent=none;sel.appendChild(o0);
+  ports.forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.name+(p.manufacturer?' ('+p.manufacturer+')':'');o.dataset.name=p.name;sel.appendChild(o);});
+  const hit=[...sel.options].find(o=>o.value===cur||o.dataset.name===cur);
+  if(hit)sel.value=hit.value;
+}
+function refreshPorts(){
+  if(!midi)return;
+  const ins=[...midi.inputs.values()],outs=[...midi.outputs.values()];
+  fillSel($('inSel'),ins,store.get('in'),'(すべての入力)');
+  fillSel($('outSel'),outs,store.get('out'),'(なし)');
+  bindIn();bindOut();
+}
+function bindIn(){
+  if(!midi)return;
+  const want=$('inSel').value;let n=0;
+  midi.inputs.forEach(p=>{const use=(!want||p.id===want);p.onmidimessage=use?onMidiIn:null;if(use)n++;});
+  const o=$('inSel').selectedOptions[0];store.set('in',want&&o?o.dataset.name:'');
+  chipMidi();
+}
+function bindOut(){
+  outPort=null;
+  if(midi){const id=$('outSel').value;if(id)outPort=midi.outputs.get(id)||null;}
+  const o=$('outSel').selectedOptions[0];store.set('out',outPort&&o?o.dataset.name:'');
+  syncMountState();chipMidi();
+}
+function syncMountState(){post({t:'mounted',v:!!outPort});}
+function chipMidi(){
+  const c=$('chipMidi');
+  const ni=midi?[...midi.inputs.values()].length:0;
+  if(!midi){c.textContent='midi: off';c.className='chip';return;}
+  c.textContent='midi: in '+ni+' / out '+(outPort?'on':'off');c.className='chip'+((ni||outPort)?' ok':'');
+}
+$('inSel').addEventListener('change',bindIn);
+$('outSel').addEventListener('change',()=>{if(outPort){try{outPort.send([0xFC]);}catch(_){}}bindOut();});
+$('ckClock').addEventListener('change',()=>{if(!$('ckClock').checked)post({t:'midi',d:[0xFC],us:0});});
+function sendOut(evs){
+  if(!outPort)return;
+  const padOk=$('ckPad').checked,off=+$('offMs').value||0;
+  let ot=null;try{ot=ctx.getOutputTimestamp();}catch(_){}
+  const nowP=performance.now();
+  for(const ev of evs){
+    if(ev.pl&&!padOk)continue;
+    let ts=nowP;
+    if(ot&&ot.contextTime>0&&ot.performanceTime>0)ts=ot.performanceTime+(ev.t-ot.contextTime)*1000+off;
+    else ts=nowP+off;
+    if(!(ts>nowP-50)||!isFinite(ts))ts=nowP;
+    try{outPort.send(ev.d,ts);}catch(_){}
+  }
+}
+setInterval(()=>{
+  const c=$('chipMidi');
+  if(midi&&performance.now()-lastClockT<400&&clockSeen>0){if(!c.textContent.includes('clk'))c.textContent=c.textContent.replace(/ clk$/,'')+' clk';}
+  else c.textContent=c.textContent.replace(/ clk$/,'');
+},500);
+
+$('startBtn').addEventListener('click',start);
+frame();
+})();
+</script>
+</body>
+</html>
