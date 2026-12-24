@@ -18,7 +18,7 @@
 | 版 | 入手先 |
 | --- | --- |
 | ブラウザ | <https://plantssystem.github.io/AMBIENTWS/AMBIENTWS.html> (Web Audio + Web MIDI) |
-| Raspberry Pi Pico 2 | `AMBIENTWS.ino`(下記) |
+| Raspberry Pi Pico 2 | [AMBIENTWS.ino.uf2](https://github.com/plantssystem/AMBIENTWS/releases/download/v0.4.0/AMBIENTWS.ino.uf2)(書き込み方は下記) |
 | Linux | AppImage → [Releases](https://github.com/plantssystem/AMBIENTWS/releases) |
 | PS Vita | VPK → [Releases](https://github.com/plantssystem/AMBIENTWS/releases) |
 
@@ -30,14 +30,15 @@
 - Waveshare Pico-Audio(PCM5101A 搭載品で確認。CS4344 搭載の Rev2.1 はピン定義の調整が必要です)
 - Waveshare Pico-LCD-1.3(240×240、十字キー、A/B/X/Y、ジョイスティック)
 
-Arduino IDE の設定:
+書き込み方(UF2):
 
-1. ボード: Raspberry Pi Pico 2(arduino-pico)
-2. ツール → USB Stack: **Adafruit TinyUSB**
-3. ライブラリ: Adafruit TinyUSB Library
-4. `AMBIENTWS.ino` を書き込む
+1. Pico 2 の **BOOTSEL ボタンを押したまま** USB でパソコンにつなぎます。
+2. `RP2350` というドライブが現れたら、ボタンを離します。
+3. [AMBIENTWS.ino.uf2](https://github.com/plantssystem/AMBIENTWS/releases/download/v0.4.0/AMBIENTWS.ino.uf2) をそのドライブにドラッグ&ドロップします。
+4. 自動で再起動し、スプラッシュ画面のあと音が鳴り始めます。
 
-> 書き込みで `No drive to deploy` が出たら、BOOTSEL ボタンを押したまま USB をつなぎ、ドライブが現れてからやり直してください。
+> Linux でドライブが自動でマウントされないときは、`lsblk` で Pico 2 のデバイス名(例: `sda1`)を確認してから手動でマウントしてください。
+> 書き込み直すときも、同じように BOOTSEL を押したままつなぎます。
 
 ## 操作
 
